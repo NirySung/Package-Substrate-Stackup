@@ -1,0 +1,5 @@
+# Runtime dependencies (tkinter is built into Python)
+ttkbootstrap>=1.20
+
+# Packaging (build.py)
+pyinstaller>=6.0

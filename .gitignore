@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+
+# PyInstaller (build.py)
+build/
+dist/
+*.spec
+
+# GUI 輸出
+SBT_Script_*/
+
+# 本機編輯器 / 擴充套件設定
+.vscode/
+.github/modernize/
