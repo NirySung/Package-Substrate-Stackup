@@ -12,8 +12,8 @@
 # User settings
 # ------------------------------------------------------------
 
-substrate_x_mm = 10.0
-substrate_y_mm = 10.0
+substrate_x_mm = 31.0
+substrate_y_mm = 31.0
 
 center_at_origin = True
 clear_existing_geometry = False
@@ -27,7 +27,7 @@ layers_bottom_to_top = [
     ["CuL4",  18,   "Yellow"],
     ["PP2",   35,   "Magenta"],
     ["CuL3",  25,   "Yellow"],
-    ["Core", 1280,  "Blue"],
+    ["Core", 400,  "Blue"],
     ["CuL2",  25,   "Yellow"],
     ["PP1",   35,   "Magenta"],
     ["CuL1",  18,   "Yellow"],
