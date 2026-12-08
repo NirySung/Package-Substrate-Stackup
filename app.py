@@ -1,6 +1,6 @@
 """
 app.py
-tkinter UI：Config 頁（基板層數）→ Stackup 頁（每層名稱 / 厚度 / 顏色 → SpaceClaim 腳本）
+tkinter UI：Config 頁（基板層數）→ Stackup 頁（基板尺寸、每層名稱 / 厚度 / 顏色 → SpaceClaim 建模腳本）
 版面沿用 Material Generator：深色頁首、白色卡片、Quick Actions、功能色堆疊表、頁尾 CTA。
 """
 
@@ -13,10 +13,10 @@ import ttkbootstrap as tb
 
 from paths import base_dir, create_output_folder
 from stackup_script import (
-    BODY_ORDERS, COLOR_CHOICES, MAX_LAYERS, NET_COLORS,
+    COLOR_CHOICES, DEFAULT_SUBSTRATE_MM, MAX_LAYERS, NET_COLORS,
     apply_auto_names, build_script, default_stackup, extract_layers_from_script,
     fill_copper_thickness, fmt_num, layer_role, mirror_symmetric, normalize_color,
-    parse_thickness, read_text, validate_layers,
+    parse_thickness, read_text, validate_layers, validate_substrate,
 )
 from ui_theme import (
     BG, BG_WHITE, BG_CARD, BG_CENTER, BG_EDGE, BG_EVEN,
@@ -28,7 +28,7 @@ from ui_theme import (
 # 堆疊列底色：同 Material Generator（Core 淡藍 > SR 淡綠 > Cu 淡銅 > PP 白）
 ROLE_BG = {"Core": BG_CENTER, "SR": BG_EDGE, "Cu": BG_EVEN, "PP": BG_WHITE}
 
-DEFAULT_PER_SIDE = 4                       # 4 → 9 層，同 sbt_name.py
+DEFAULT_PER_SIDE = 4                       # 4 → 9 層（SR1 … Core … SR2）
 MAX_PER_SIDE = (MAX_LAYERS - 1) // 2
 NAME, THICK, COLOR = range(3)              # self._rows 欄位
 
@@ -46,10 +46,17 @@ class App:
 
         # 疊構資料：[[name, thickness, color], ...]，切換頁面時保留
         self._rows = default_stackup(2 * DEFAULT_PER_SIDE + 1)
-        self._order_var = tk.StringVar(value="list")
+        # 基板尺寸與建模選項（同 (Copilot)SBT_generate_in one file.py 的 User settings）
+        self._sx_var = tk.StringVar(value=DEFAULT_SUBSTRATE_MM)
+        self._sy_var = tk.StringVar(value=DEFAULT_SUBSTRATE_MM)
+        self._center_var = tk.BooleanVar(value=True)
+        self._clear_var = tk.BooleanVar(value=False)
+        for var in (self._sx_var, self._sy_var):
+            var.trace_add("write", lambda *_: self._schedule_refresh())
         self._script_text = None
         self._refresh_job = None
         self._calc_rows: list[dict] = []
+        self._substrate_entries: dict[str, tk.Widget] = {}
 
         self._setup_config_page()
 
@@ -65,6 +72,7 @@ class App:
         for w in self.root.winfo_children():
             w.destroy()
         self._calc_rows = []
+        self._substrate_entries = {}
 
     def _make_header(self, page_title: str):
         """Slim dark header with single prominent page title."""
@@ -132,7 +140,7 @@ class App:
         tk.Label(outer, text="SpaceClaim SBT Stackup Builder",
                  font=(FONT_FAMILY, 22, "bold"),
                  bg=BG, fg=FG).pack(pady=(0, 6))
-        tk.Label(outer, text="Set substrate build-up layers, then name each layer for SpaceClaim 2022 R2",
+        tk.Label(outer, text="Set substrate build-up layers, then build, name and color them in SpaceClaim 2022 R2",
                  font=(FONT_FAMILY, 10), bg=BG, fg=FG_MUTED).pack(pady=(0, 28))
 
         card = tk.Frame(outer, bg=BG_WHITE, padx=48, pady=32,
@@ -229,6 +237,24 @@ class App:
         self._total_label = tk.Label(title_row, text="", font=(FONT_FAMILY, 11),
                                      bg=BG_CARD, fg=FG_MUTED)
         self._total_label.pack(side="left", padx=(16, 0), pady=(4, 0))
+
+        # ── Substrate size / options ───────────────────────────
+        sub = tk.Frame(card, bg=BG_CARD)
+        sub.pack(fill="x", pady=(0, 10))
+        tk.Label(sub, text="Substrate", font=(FONT_FAMILY, 11, "bold"),
+                 bg=BG_CARD, fg=FG_MUTED).pack(side="left")
+        for key, label, var in (("x", "X", self._sx_var), ("y", "Y", self._sy_var)):
+            tk.Label(sub, text=label, font=(FONT_FAMILY, 11),
+                     bg=BG_CARD, fg=FG).pack(side="left", padx=(16, 6))
+            entry = make_entry(sub, width=8, justify="center", textvariable=var)
+            entry.pack(side="left")
+            tk.Label(sub, text="mm", font=(FONT_FAMILY, 10),
+                     bg=BG_CARD, fg=FG_MUTED).pack(side="left", padx=(4, 0))
+            self._substrate_entries[key] = entry
+        tb.Checkbutton(sub, text="Center at origin", variable=self._center_var,
+                       command=self._refresh).pack(side="left", padx=(28, 0))
+        tb.Checkbutton(sub, text="Clear existing geometry", variable=self._clear_var,
+                       bootstyle="danger", command=self._refresh).pack(side="left", padx=(16, 0))
 
         # ── Quick actions ──────────────────────────────────────
         qa = tk.Frame(card, bg=BG_CARD)
@@ -328,14 +354,10 @@ class App:
                                       bg=BG, fg=ACCENT)
         self._status_label.pack(side="left", padx=(16, 0), pady=(3, 0))
 
-        controls = tk.Frame(res_card, bg=BG)
-        controls.pack(fill="x", pady=(0, 8))
-        tk.Label(controls, text="Body Order", font=(FONT_FAMILY, 11, "bold"),
-                 bg=BG, fg=FG_MUTED).pack(side="left", padx=(0, 10))
-        for value, label in BODY_ORDERS:
-            tb.Radiobutton(controls, text=label, value=value, variable=self._order_var,
-                           command=self._refresh).pack(side="left", padx=(0, 16))
-        make_button(controls, "Copy Script", self._copy_script,
+        tk.Label(res_header,
+                 text="Creates each layer bottom → top as an independent body, then names and colors it",
+                 font=(FONT_FAMILY, 9), bg=BG, fg=FG_MUTED).pack(side="left", padx=(16, 0), pady=(4, 0))
+        make_button(res_header, "Copy Script", self._copy_script,
                     style="dark").pack(side="right")
 
         text_host = tk.Frame(res_card, bg=BG)
@@ -393,6 +415,10 @@ class App:
             return
 
         layers, errors, bad = validate_layers(self._rows)
+        size, size_errors, size_bad = validate_substrate(self._sx_var.get(), self._sy_var.get())
+        errors = size_errors + errors
+        for key, entry in self._substrate_entries.items():
+            set_invalid(entry, key in size_bad)
 
         for i, row in enumerate(self._calc_rows):
             row_bad = {f for (r, f) in bad if r == i}
@@ -416,7 +442,8 @@ class App:
             self._script_text = None
         else:
             self._status_label.config(text="✔ Ready", fg=ACCENT)
-            text = build_script(layers, self._order_var.get())
+            text = build_script(layers, *size,
+                                center=self._center_var.get(), clear=self._clear_var.get())
             self._script_text = text
 
         y = self._preview.yview()[0]
@@ -430,6 +457,7 @@ class App:
         if self._script_text:
             return self._script_text
         _, errors, _ = validate_layers(self._rows)
+        errors = validate_substrate(self._sx_var.get(), self._sy_var.get())[1] + errors
         shown = "\n".join(errors[:12])
         if len(errors) > 12:
             shown += f"\n… and {len(errors) - 12} more."
@@ -503,7 +531,7 @@ class App:
 
     def _export(self):
         """
-        輸出到 EXE / 程式同層的 SBT_Script_<時間>\\sbt_name_<N>L_<時間>.py；
+        輸出到 EXE / 程式同層的 SBT_Script_<時間>\\sbt_stackup_<N>L_<時間>.py；
         該位置不可寫入時改請使用者選資料夾（同 Material Generator）。
         """
         script = self._require_script("Generate SpaceClaim Script")
@@ -525,8 +553,8 @@ class App:
                     messagebox.showerror("Export Failed", f"Cannot write to the selected folder:\n{chosen}")
                     return
 
-            filename = f"sbt_name_{len(self._rows)}L_{timestamp}.py"
-            # UTF-8 無 BOM、LF，與原本的 sbt_name.py 相同
+            filename = f"sbt_stackup_{len(self._rows)}L_{timestamp}.py"
+            # UTF-8 無 BOM、LF（腳本內容全 ASCII）
             with open(os.path.join(folder_path, filename), "w", encoding="utf-8", newline="\n") as f:
                 f.write(script)
             messagebox.showinfo("Success", f"Saved to:\n{folder_path}\n\n{filename}\n\n"
@@ -536,7 +564,7 @@ class App:
 
     def _load_script(self):
         filepath = filedialog.askopenfilename(
-            title="Load Script (sbt_name.py / sbt_slice.py format)",
+            title="Load Script (generated / sbt_name.py / sbt_slice.py)",
             defaultextension=".py",
             filetypes=[("Python script", "*.py"), ("All files", "*.*")],
             initialdir=base_dir,
@@ -546,7 +574,7 @@ class App:
 
     def load_script_file(self, filepath: str) -> bool:
         try:
-            rows, order = extract_layers_from_script(read_text(filepath))
+            rows, settings = extract_layers_from_script(read_text(filepath))
         except Exception as e:
             messagebox.showerror("Load Script Failed", f"{filepath}\n\n{e}")
             return False
@@ -554,6 +582,14 @@ class App:
             messagebox.showerror("Load Script Failed", f"More than {MAX_LAYERS} layers.")
             return False
         self._rows = rows
-        self._order_var.set(order)
+        # 舊格式（sbt_name.py / sbt_slice.py）沒有這些設定，保留目前值
+        if "substrate_x_mm" in settings:
+            self._sx_var.set(fmt_num(settings["substrate_x_mm"]))
+        if "substrate_y_mm" in settings:
+            self._sy_var.set(fmt_num(settings["substrate_y_mm"]))
+        if "center_at_origin" in settings:
+            self._center_var.set(bool(settings["center_at_origin"]))
+        if "clear_existing_geometry" in settings:
+            self._clear_var.set(bool(settings["clear_existing_geometry"]))
         self._setup_stackup_page()
         return True
