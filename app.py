@@ -140,11 +140,12 @@ class App:
         tk.Label(outer, text="SpaceClaim SBT Stackup Builder",
                  font=(FONT_FAMILY, 22, "bold"),
                  bg=BG, fg=FG).pack(pady=(0, 6))
-        tk.Label(outer, text="Set substrate build-up layers, then build, name and color them in SpaceClaim 2022 R2",
+        tk.Label(outer, text="For ANSYS SpaceClaim 2022 R2 and later",
                  font=(FONT_FAMILY, 10), bg=BG, fg=FG_MUTED).pack(pady=(0, 28))
 
         card = tk.Frame(outer, bg=BG_WHITE, padx=48, pady=32,
-                        highlightbackground=BORDER, highlightthickness=1)
+                        highlightbackground=BORDER, highlightcolor=BORDER,
+                        highlightthickness=1)
         card.pack()
 
         tk.Label(card, text="Substrate / PCB Layers",
@@ -155,17 +156,11 @@ class App:
         self._n_sbt_entry.insert(0, str(self._current_per_side()))
         self._n_sbt_entry.grid(row=0, column=1, sticky="w")
 
-        self._n_sbt_hint = tk.Label(card, text="", width=22, anchor="w",
-                                    font=(FONT_FAMILY, 10), bg=BG_WHITE, fg=FG_MUTED)
-        self._n_sbt_hint.grid(row=0, column=2, sticky="w", padx=(10, 0))
-
-        tk.Label(card, text="Build-up layers per side.  Total = 2 × N + 1, center layer = Core.",
+        tk.Label(card, text="Total = 2 × N + 1, center layer = Core.",
                  font=(FONT_FAMILY, 9), bg=BG_WHITE, fg=FG_MUTED
-                 ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(10, 0))
+                 ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(10, 0))
 
-        self._n_sbt_entry.bind("<KeyRelease>", lambda e: self._update_layer_hint())
         self._n_sbt_entry.bind("<Return>", lambda e: self._go_next_from_config())
-        self._update_layer_hint()
         self._n_sbt_entry.focus_set()
         self._n_sbt_entry.select_range(0, tk.END)
 
@@ -176,19 +171,15 @@ class App:
         make_button(next_row, "Next  →", self._go_next_from_config,
                     style="primary").pack(fill="both", expand=True)
 
+        # 開發者署名：與 Next 按鈕右緣對齊（同 Material Builder）
+        credit_row = tk.Frame(outer, bg=BG, width=card.winfo_reqwidth(), height=26)
+        credit_row.pack(pady=(6, 0))
+        credit_row.pack_propagate(False)
+        tk.Label(credit_row, text="Developer：Joe Sung",
+                 font=(FONT_FAMILY, 9), bg=BG, fg=FG_MUTED).pack(side="right")
+
     def _current_per_side(self) -> int:
         return max(1, (len(self._rows) - 1) // 2)
-
-    def _update_layer_hint(self):
-        try:
-            n = int(self._n_sbt_entry.get().strip())
-        except ValueError:
-            n = 0
-        if 1 <= n <= MAX_PER_SIDE:
-            total = 2 * n + 1
-            self._n_sbt_hint.config(text=f"→ {total} layers (L01–L{total:02d})", fg=FG_MUTED)
-        else:
-            self._n_sbt_hint.config(text=f"enter 1–{MAX_PER_SIDE}", fg=DANGER)
 
     def _go_next_from_config(self):
         try:
@@ -234,9 +225,10 @@ class App:
         title_row.pack(fill="x", pady=(0, 14))
         tk.Label(title_row, text="Substrate / PCB Stackup",
                  font=(FONT_FAMILY, 15, "bold"), bg=BG_CARD, fg=FG).pack(side="left")
-        self._total_label = tk.Label(title_row, text="", font=(FONT_FAMILY, 11),
-                                     bg=BG_CARD, fg=FG_MUTED)
-        self._total_label.pack(side="left", padx=(16, 0), pady=(4, 0))
+        # 層數 / 總厚度：淡藍底標籤，比灰色說明字明顯
+        self._total_label = tk.Label(title_row, text="", font=(FONT_FAMILY, 11, "bold"),
+                                     bg=BG_CENTER, fg=HDR_BG, padx=12, pady=3)
+        self._total_label.pack(side="left", padx=(16, 0), pady=(2, 0))
 
         # ── Substrate size / options ───────────────────────────
         sub = tk.Frame(card, bg=BG_CARD)
